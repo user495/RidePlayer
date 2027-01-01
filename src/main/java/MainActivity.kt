@@ -471,6 +471,8 @@ class MainActivity : ComponentActivity() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playButton.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
                 playButton.contentDescription = if (isPlaying) "Pause" else "Play"
+                if (isPlaying) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (playWhenReady && lifecycle.currentState != androidx.lifecycle.Lifecycle.State.RESUMED) video.pause()

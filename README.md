@@ -1,10 +1,10 @@
-# RidePlayer
+﻿# RidePlayer
 
 VibinStudios | com.vibinstudios.rideplayer | Android 8+
 
 ## Build
 
-Use JDK 17 and set ANDROID_HOME to an SDK with platform 35 and build tools 35.0.0. Run `gradlew.bat assembleDebug`. APKs appear under `build/outputs/apk/{phone,automotive}/debug/`. The variants share an application ID. Install on separate devices.
+Use JDK 17 and set ANDROID_HOME to an SDK with platform 35 and build tools 35.0.0. Run `gradlew.bat assembleDebug`. The single phone APK appears at `build/outputs/apk/debug/RidePlayer-<version>-debug.apk`. It plays video with sound on the phone. Android Auto gets audio only (Android Auto does not allow video on the car screen). The separate Android Automotive build was dropped in 0.4; the AAOS notes below are kept for reference.
 
 ## Phone and projected Android Auto
 
@@ -18,7 +18,7 @@ Everything works by touch and by a rotary controller (Commander knob). The rotar
 
 - **Playlist toggle** (list icon, top bar) hides or shows the playlist. The video takes the freed space. The choice is remembered.
 - **Full screen** (corner icon, or tap the video) hides every bar and control and shows only the video. Exit with a tap, a knob press or Back. In full screen, nudge/D-pad up/right raises the volume, down/left lowers it, and a short "Volume N%" pill appears.
-- **Volume**: slider plus − and + buttons (5% steps, saved). Turning the knob moves between controls, as on other car screens, so the −/+ buttons are how knob users change volume. Nudge left/right also moves a focused slider. This is the app's own playback volume, on top of the car's system volume.
+- **Volume**: slider plus âˆ’ and + buttons (5% steps, saved). Turning the knob moves between controls, as on other car screens, so the âˆ’/+ buttons are how knob users change volume. Nudge left/right also moves a focused slider. This is the app's own playback volume, on top of the car's system volume.
 - Transport: previous, back 10 s, play/pause, forward 10 s, next, and a seek bar. Steering-wheel media keys (play/pause/next/previous) also work.
 
 Emulator knob test (VS_Automotive_API35): `adb -s SERIAL shell cmd car_service inject-rotary -c true` (turn clockwise; `-c false` turns counter-clockwise) and `adb -s SERIAL shell cmd car_service inject-key 23` (press).
