@@ -30,7 +30,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 
 private val ACCENT = Color.parseColor("#53E6C7")
-private val PANEL = Color.parseColor("#10192C")
+private val PANEL = Color.BLACK
 private const val VOLUME_STEPS = 20          // 5 % per knob click / button press
 private const val SEEK_STEP_MS = 10_000L
 
@@ -121,6 +121,8 @@ class MainActivity : ComponentActivity() {
         video.seekTo((video.currentPosition + ms).coerceIn(0L, end))
     }
 
+    private val feedback = Feedback()
+
     private fun setVolume(value: Float, announce: Boolean) {
         volume = Math.round(value.coerceIn(0f, 1f) * VOLUME_STEPS).toFloat() / VOLUME_STEPS
         video.volume = volume
@@ -130,6 +132,7 @@ class MainActivity : ComponentActivity() {
         val step = Math.round(volume * VOLUME_STEPS)
         if (volumeBar.progress != step) volumeBar.progress = step
         if (announce) {
+            feedback.tone(330 + (volume * 460).toInt(), .02f + volume * .065f)
             volumeToast.text = "Volume $pct"
             volumeToast.visibility = View.VISIBLE
             main.removeCallbacks(hideToast)
@@ -208,31 +211,34 @@ class MainActivity : ComponentActivity() {
             cornerRadius = radius; setColor(Color.argb(40, 83, 230, 199)); setStroke(dp(3), ACCENT)
         }
         val states = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.BLACK, 0xff41454a.toInt())
+            ).apply { cornerRadius = radius; setStroke(dp(3), Color.WHITE) })
             addState(intArrayOf(android.R.attr.state_focused), ring)
-            addState(intArrayOf(), GradientDrawable().apply { cornerRadius = radius; setColor(Color.TRANSPARENT) })
+            addState(intArrayOf(), GradientDrawable().apply { cornerRadius = radius; setColor(0xff17191d.toInt()); setStroke(dp(2), 0xff858990.toInt()) })
         }
         val mask = GradientDrawable().apply { cornerRadius = radius; setColor(Color.WHITE) }
         return RippleDrawable(ColorStateList.valueOf(Color.argb(70, 83, 230, 199)), states, mask)
     }
 
-    private fun iconButton(icon: Int, label: String, size: Int = 52, onClick: () -> Unit) = ImageButton(this).apply {
+    private fun iconButton(icon: Int, label: String, size: Int = 64, onClick: () -> Unit) = ImageButton(this).apply {
         setImageResource(icon)
         contentDescription = label
         scaleType = ImageView.ScaleType.FIT_CENTER
-        val pad = dp(if (size > 52) 12 else 12)
+        val pad = dp(15)
         setPadding(pad, pad, pad, pad)
         background = knobBackground(round = true)
         isFocusable = true
-        setOnClickListener { onClick() }
-        layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply { marginStart = dp(2); marginEnd = dp(2) }
+        feedback.bind(this, onClick)
+        layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply { marginStart = dp(4); marginEnd = dp(4) }
     }
 
     private fun textButton(label: String, filled: Boolean = false, onClick: () -> Unit) = Button(this).apply {
         text = label
         isAllCaps = false
-        setTextColor(if (filled) PANEL else ACCENT)
+        setTextColor(if (filled) PANEL else Color.WHITE)
         textSize = 16f
-        minHeight = dp(52)
+        minHeight = dp(64)
         setPadding(dp(18), 0, dp(18), 0)
         background = if (filled) RippleDrawable(ColorStateList.valueOf(Color.argb(90, 255, 255, 255)),
             StateListDrawable().apply {
@@ -241,8 +247,8 @@ class MainActivity : ComponentActivity() {
                 addState(intArrayOf(), GradientDrawable().apply { cornerRadius = dp(26).toFloat(); setColor(ACCENT) })
             }, null) else knobBackground()
         stateListAnimator = null
-        setOnClickListener { onClick() }
-        layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, dp(52)).apply { marginStart = dp(6) }
+        feedback.bind(this, onClick)
+        layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, dp(64)).apply { marginStart = dp(6) }
     }
 
     private fun label(text: String, size: Float = 14f, color: Int = Color.WHITE) = TextView(this).apply {
@@ -258,17 +264,22 @@ class MainActivity : ComponentActivity() {
         thumbTintList = ColorStateList.valueOf(ACCENT)
         progressTintList = ColorStateList.valueOf(ACCENT)
         progressBackgroundTintList = ColorStateList.valueOf(Color.argb(110, 255, 255, 255))
-        minimumHeight = dp(52)
+        minimumHeight = dp(64)
         setPadding(dp(14), dp(14), dp(14), dp(14))
     }
 
     private fun buildUi() {
-        val wide = resources.configuration.screenWidthDp > resources.configuration.screenHeightDp
+        val width = resources.configuration.screenWidthDp
+        val wide = width > resources.configuration.screenHeightDp && width >= 740
 
         topBar = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), dp(6), dp(10), dp(6))
-            addView(label("RidePlayer", 22f), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(label("RidePlayer", 26f).apply {
+                typeface = android.graphics.Typeface.create(resources.getFont(R.font.open_sans), android.graphics.Typeface.BOLD)
+                maxLines = 1
+                setAutoSizeTextTypeUniformWithConfiguration(12, 26, 1, TypedValue.COMPLEX_UNIT_SP)
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             playlistButton = iconButton(R.drawable.ic_playlist, "Hide playlist") { setPlaylistVisible(!showPlaylist) }
             addView(playlistButton)
             if (packageManager.hasSystemFeature("android.hardware.type.automotive")) {
@@ -320,7 +331,7 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), 0, dp(14), 0)
             addView(elapsed)
-            addView(seek, LinearLayout.LayoutParams(0, dp(52), 1f))
+            addView(seek, LinearLayout.LayoutParams(0, dp(64), 1f).apply { setMargins(dp(8), 0, dp(8), 0) })
             addView(total)
         }
 
@@ -335,20 +346,40 @@ class MainActivity : ComponentActivity() {
         }
         volumeLabel = label("100%").apply { minWidth = dp(44) }
         playButton = iconButton(R.drawable.ic_play, "Play", size = 64) { togglePlay() }
-        transport = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(2), dp(8), dp(6))
+        val playback = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(6), dp(8), dp(6))
             addView(iconButton(R.drawable.ic_previous, "Previous") { video.seekToPrevious() })
             addView(iconButton(R.drawable.ic_back10, "Back 10 seconds") { seekBy(-SEEK_STEP_MS) })
             addView(playButton)
             addView(iconButton(R.drawable.ic_fwd10, "Forward 10 seconds") { seekBy(SEEK_STEP_MS) })
             addView(iconButton(R.drawable.ic_next, "Next") { if (video.hasNextMediaItem()) video.seekToNextMediaItem() })
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(6), 1))
+            if (width < 376) {
+                setPadding(0, dp(2), 0, dp(6))
+                for (i in 0 until childCount) {
+                    val params = getChildAt(i).layoutParams as LinearLayout.LayoutParams
+                    params.width = 0
+                    params.weight = 1f
+                    params.marginStart = dp(2)
+                    params.marginEnd = dp(2)
+                }
+            }
+        }
+        val levels = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(6), dp(8), dp(6))
             addView(iconButton(R.drawable.ic_voldown, "Volume down") { setVolume(volume - 1f / VOLUME_STEPS, true) })
-            addView(volumeBar, LinearLayout.LayoutParams(0, dp(52), 1f))
+            addView(volumeBar, LinearLayout.LayoutParams(0, dp(64), 1f))
             addView(iconButton(R.drawable.ic_volup, "Volume up") { setVolume(volume + 1f / VOLUME_STEPS, true) })
             addView(volumeLabel)
             addView(iconButton(R.drawable.ic_fullscreen, "Full screen") { setFullscreen(true) })
+        }
+
+        transport = LinearLayout(this).apply {
+            orientation = if (width >= 1180) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            addView(playback)
+            addView(levels)
+            if (orientation == LinearLayout.HORIZONTAL) playback.layoutParams.width = WRAP_CONTENT
         }
 
         val playerColumn = LinearLayout(this).apply {
@@ -388,21 +419,21 @@ class MainActivity : ComponentActivity() {
         empty.visibility = if (clips.isEmpty()) View.VISIBLE else View.GONE
         val now = if (clips.isEmpty()) -1 else video.currentMediaItemIndex
         clips.forEachIndexed { index, clip ->
-            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            val row = LinearLayout(this).apply { setPadding(0, dp(4), 0, dp(4)); gravity = Gravity.CENTER_VERTICAL }
             row.addView(TextView(this).apply {
                 text = "${index + 1}    ${clip.title}"
                 textSize = 16f
                 setTextColor(if (index == now) ACCENT else Color.WHITE)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                minHeight = dp(56)
+                minHeight = dp(64)
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(10), 0, dp(10), 0)
                 background = knobBackground()
                 isFocusable = true
                 isClickable = true
                 contentDescription = "Play ${clip.title}"
-                setOnClickListener { playAt(index) }
+                feedback.bind(this) { playAt(index) }
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             row.addView(textButton("Remove") {
                 val i = clips.indexOf(clip)
@@ -478,6 +509,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
+        feedback.release()
         video.release()
         super.onDestroy()
     }
