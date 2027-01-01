@@ -35,9 +35,17 @@ class Library : MediaLibraryService(), MediaLibrarySession.Callback,
 
     override fun onGetChildren(session: MediaLibrarySession, browser: ControllerInfo, parentId: String,
         page: Int, pageSize: Int, params: LibraryParams?) = Futures.immediateFuture(
-        LibraryResult.ofItemList(if (parentId == "root") queue().asSequence()
+        LibraryResult.ofItemList(if (parentId == "root") (if (page == 0) listOf(videoHint) else emptyList<MediaItem>()) +
+            queue().asSequence()
             .drop((page.toLong() * pageSize).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
             .take(pageSize).map { it.item(true) }.toList() else emptyList(), params))
+
+    // Android Auto only draws audio templates for media apps. The picture lives in the separate
+    // "RidePlayer Video" car app (parked only), so tell the driver where to find it.
+    private val videoHint = MediaItem.Builder().setMediaId("hint-video").setMediaMetadata(
+        MediaMetadata.Builder().setTitle("🎬 Want the picture? Open \"RidePlayer Video\"")
+            .setSubtitle("In the Android Auto app launcher · video plays while parked")
+            .setIsBrowsable(true).setIsPlayable(false).build()).build()
 
     override fun onSetMediaItems(session: MediaSession, controller: ControllerInfo,
         mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long):

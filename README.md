@@ -1,4 +1,4 @@
-﻿# RidePlayer
+# RidePlayer
 
 VibinStudios | com.vibinstudios.rideplayer | Android 8+
 
@@ -13,6 +13,12 @@ Fermata-style, sideload only. The APK adds a second Android Auto app, **RidePlay
 Safety rule (kept on purpose): the picture shows only while parked. Speed comes from the car (CarInfo speed, Car API 3+) or, if the car doesn't report it, the phone's GPS. Above ~3.6 km/h the video track is switched off and a "Driving – audio only" card is drawn; audio continues. The picture returns after 3 s stopped. No speed source (Location denied, no GPS) = audio only.
 
 Setup: install APK, allow Location when the phone app asks, Android Auto > tap Version 10x > Developer settings > Unknown sources. Then RidePlayer Video appears in the Android Auto launcher.
+
+## Codec pack (0.6)
+
+Bundled FFmpeg decoders (`org.jellyfin.media3:media3-ffmpeg-decoder`, all four ABIs, +~6 MB). The player tries the phone's hardware decoders first, moves to the next decoder if one fails, and falls back to FFmpeg for audio the phone can't decode: AC-3, E-AC-3, DTS, TrueHD and MP2, which are common in MKV files. Video uses the hardware decoders for H.264, HEVC/x265, VP9 and AV1 where the phone has them. Verified on VS_Phone_API35: an HEVC + AC-3 5.1 MKV and an H.264 + DTS MKV both play picture and sound.
+
+The Android Auto **media** player (the "RidePlayer" icon) can only show audio controls, because that is all Android Auto draws for media apps. Its library now starts with a hint: for the picture, open **RidePlayer Video** from the Android Auto launcher.
 
 ## Phone and projected Android Auto
 

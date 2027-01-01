@@ -8,8 +8,8 @@ android {
     defaultConfig {
         minSdk 26
         targetSdk 35
-        versionCode 6
-        versionName '0.5'
+        versionCode 7
+        versionName '0.6'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -23,5 +23,8 @@ dependencies {
     implementation 'androidx.activity:activity-ktx:1.10.1'
     implementation 'androidx.car.app:app:1.4.0'
     implementation 'androidx.car.app:app-projected:1.4.0'
-    ['exoplayer','session','ui'].each { implementation "androidx.media3:media3-$it:1.6.1" }
+    // Codec pack: FFmpeg software audio decoders (AC-3, E-AC-3, DTS, TrueHD, MP2, Vorbis/Opus fallback, etc.)
+    // for MKV/AVI rips whose audio the phone's MediaCodec can't decode. Prebuilt by Jellyfin, resolves Media3 1.7.1.
+    implementation 'org.jellyfin.media3:media3-ffmpeg-decoder:1.6.1+2'
+    ['exoplayer','session','ui'].each { implementation "androidx.media3:media3-$it:1.7.1" }
 }
