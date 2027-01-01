@@ -4,7 +4,15 @@ VibinStudios | com.vibinstudios.rideplayer | Android 8+
 
 ## Build
 
-Use JDK 17 and set ANDROID_HOME to an SDK with platform 35 and build tools 35.0.0. Run `gradlew.bat assembleDebug`. The single phone APK appears at `build/outputs/apk/debug/RidePlayer-<version>-debug.apk`. It plays video with sound on the phone. Android Auto gets audio only (Android Auto does not allow video on the car screen). The separate Android Automotive build was dropped in 0.4; the AAOS notes below are kept for reference.
+Use JDK 17 and set ANDROID_HOME to an SDK with platform 35 and build tools 35.0.0. Run `gradlew.bat assembleDebug`. The single phone APK appears at `build/outputs/apk/debug/RidePlayer-<version>-debug.apk`. It plays video with sound on the phone, and (0.5+) on the Android Auto car screen while parked. The separate Android Automotive build was dropped in 0.4; the AAOS notes below are kept for reference.
+
+## Video on the Android Auto screen (0.5)
+
+Fermata-style, sideload only. The APK adds a second Android Auto app, **RidePlayer Video**, built on the Car App Library navigation surface (`CarVideo.kt`): the car's surface backs a VirtualDisplay, and a Presentation draws the video (aspect-fit, black bars) with a title caption. Action strip: Library, -10 s, play/pause, +10 s; map strip: previous/next.
+
+Safety rule (kept on purpose): the picture shows only while parked. Speed comes from the car (CarInfo speed, Car API 3+) or, if the car doesn't report it, the phone's GPS. Above ~3.6 km/h the video track is switched off and a "Driving – audio only" card is drawn; audio continues. The picture returns after 3 s stopped. No speed source (Location denied, no GPS) = audio only.
+
+Setup: install APK, allow Location when the phone app asks, Android Auto > tap Version 10x > Developer settings > Unknown sources. Then RidePlayer Video appears in the Android Auto launcher.
 
 ## Phone and projected Android Auto
 

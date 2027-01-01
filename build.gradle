@@ -8,8 +8,8 @@ android {
     defaultConfig {
         minSdk 26
         targetSdk 35
-        versionCode 5
-        versionName '0.4.1'
+        versionCode 6
+        versionName '0.5'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -21,5 +21,7 @@ android {
 }
 dependencies {
     implementation 'androidx.activity:activity-ktx:1.10.1'
+    implementation 'androidx.car.app:app:1.4.0'
+    implementation 'androidx.car.app:app-projected:1.4.0'
     ['exoplayer','session','ui'].each { implementation "androidx.media3:media3-$it:1.6.1" }
 }

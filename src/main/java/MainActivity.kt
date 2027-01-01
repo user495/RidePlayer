@@ -69,6 +69,9 @@ class MainActivity : ComponentActivity() {
     private fun notice(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
+    private val locationAsk = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted.values.none { it }) notice("Without Location, video on the Android Auto screen stays off (audio only), because RidePlayer can't tell when the car is parked.")
+    }
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files ->
         val added = files.distinct().filter { uri -> clips.none { it.uri == uri } }.mapNotNull { uri ->
             runCatching {
@@ -488,6 +491,10 @@ class MainActivity : ComponentActivity() {
         }
         renderPlaylist()
         setFullscreen(state?.getBoolean("fullscreen") == true)
+        if (state == null && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            notice("Allow Location so RidePlayer can show video on the Android Auto screen only while parked.")
+            locationAsk.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
+        }
     }
 
     override fun onResume() {
