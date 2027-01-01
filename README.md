@@ -1,0 +1,28 @@
+# RidePlayer
+
+VibinStudios | com.vibinstudios.rideplayer | Android 8+
+
+## Build
+
+Use JDK 17 and set ANDROID_HOME to an SDK with platform 35 and build tools 35.0.0. Run `gradlew.bat assembleDebug`. APKs appear under `build/outputs/apk/{phone,automotive}/debug/`. The variants share an application ID. Install on separate devices.
+
+## Phone and projected Android Auto
+
+1. Install the phone APK with `adb -s SERIAL install -r PATH_TO_APK`. Copy two known playable files into Downloads. Use Add files, select both, tap a title, seek and test next. Relaunch to check persistence. Removing an entry leaves its file intact.
+2. On a phone with Android Auto, enable Android Auto developer mode and Unknown sources for the sideloaded media test. Start head unit server in developer settings.
+3. Run `adb -s SERIAL forward tcp:5277 tcp:5277` then launch desktop-head-unit.exe from SDK extras/google/auto. Open RidePlayer in the launcher, select a title and verify audio, pause and next. No video surface is exposed to Auto. The separate audio player loads a snapshot when a title is selected. Reselect after edits. Phone foreground playback pauses when the activity pauses.
+
+## Android Automotive OS
+
+1. Start an Automotive AVD in Park and install the automotive APK. Use Add files with local documents if available. Phone files do not transfer automatically.
+2. For images without a picker, tap Scan Movies once to create the folder. Run the following with the emulator serial and a local test file, then tap Scan Movies again.
+
+    adb -s SERIAL push sample.mp4 /sdcard/Android/data/com.vibinstudios.rideplayer/files/Movies/
+
+3. Play and expand the video. In emulator extended controls simulate driving with gear Drive, parking brake off and speed above zero. Verify the OS blocks the activity and sound and video stop. Return to Park and verify playback requires manual resumption. Test missing and unsupported files too.
+
+## Scope
+
+One saved playlist per installation. MP4, MKV, MPEG and MPG names accepted. Media3 and device decoders determine actual support. MPEG program streams and older codecs may fail. Use H.264/AAC MP4 for the first smoke test.
+
+[Google category table](https://developer.android.com/training/cars) separates projected audio from parked AAOS video. [Video guidance](https://developer.android.com/training/cars/parked/video) calls for appCategory video. The activity follows [parked activity lifecycle guidance](https://developer.android.com/training/cars/parked/automotive-os) and has no distraction optimization exemption. Google describes streaming video as the core use case. Confirm eligibility for local-only video and the companion audio catalog before [distribution](https://developer.android.com/training/cars/distribute). This is a development build.
