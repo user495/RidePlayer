@@ -1,33 +1,73 @@
 package com.vibinstudios.rideplayer
 
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
-import android.widget.Toast
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.*
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.*
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 
+private val ACCENT = Color.parseColor("#53E6C7")
+private val PANEL = Color.parseColor("#10192C")
+private const val VOLUME_STEPS = 20          // 5 % per knob click / button press
+private const val SEEK_STEP_MS = 10_000L
+
+/**
+ * Parked video player. Built from classic Views on purpose: the Android Automotive RotaryService
+ * (commander knob / rotary controller) moves focus through View focus search, which Compose does not expose.
+ * Every control is focusable with a high-contrast ring, and everything also works by touch.
+ */
 class MainActivity : ComponentActivity() {
     private val video by lazy { player() }
-    private var clips by mutableStateOf(emptyList<Clip>())
-    private var current by mutableIntStateOf(-1)
-    private var expanded by mutableStateOf(false)
+    private val prefs by lazy { getSharedPreferences("ride", 0) }
+    private val main = Handler(Looper.getMainLooper())
+    private var clips = emptyList<Clip>()
+    private var showPlaylist = true
+    private var fullscreen = false
+    private var volume = 1f
+    private var insets = WindowInsetsCompat.CONSUMED
+
+    private lateinit var root: LinearLayout
+    private lateinit var topBar: LinearLayout
+    private lateinit var videoFrame: FrameLayout
+    private lateinit var seekRow: LinearLayout
+    private lateinit var transport: LinearLayout
+    private lateinit var playlistScroll: ScrollView
+    private lateinit var playlistRows: LinearLayout
+    private lateinit var playlistButton: ImageButton
+    private lateinit var playButton: ImageButton
+    private lateinit var seek: SeekBar
+    private lateinit var elapsed: TextView
+    private lateinit var total: TextView
+    private lateinit var volumeBar: SeekBar
+    private lateinit var volumeLabel: TextView
+    private lateinit var volumeToast: TextView
+    private lateinit var empty: TextView
+
     private fun notice(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files ->
         val added = files.distinct().filter { uri -> clips.none { it.uri == uri } }.mapNotNull { uri ->
@@ -39,11 +79,7 @@ class MainActivity : ComponentActivity() {
                 Clip(uri, name)
             }.getOrElse { notice("Choose an accessible MP4, MKV or MPEG file"); null }
         }
-        if (added.isNotEmpty()) {
-            clips = clips + added
-            save(clips)
-            video.addMediaItems(added.map { it.item() })
-        }
+        addClips(added)
     }
 
     private fun importMovies() {
@@ -51,21 +87,359 @@ class MainActivity : ComponentActivity() {
         val added = dir?.listFiles().orEmpty().filter {
             it.isFile && it.extension.lowercase() in setOf("mp4", "mkv", "mpeg", "mpg")
         }.sortedBy { it.name }.map { Clip(android.net.Uri.fromFile(it), it.name) } - clips.toSet()
-        if (added.isEmpty()) {
-            notice("No new files in app Movies folder")
-            return
-        }
+        if (added.isEmpty()) notice("No new files in app Movies folder") else addClips(added)
+    }
+
+    private fun addClips(added: List<Clip>) {
+        if (added.isEmpty()) return
         clips = clips + added
         save(clips)
         video.addMediaItems(added.map { it.item() })
+        renderPlaylist()
+    }
+
+    // ---------- player actions ----------
+
+    private fun togglePlay() {
+        if (clips.isEmpty()) return
+        if (video.isPlaying) video.pause() else {
+            if (video.playbackState == Player.STATE_IDLE) video.prepare()
+            if (video.playbackState == Player.STATE_ENDED) video.seekToDefaultPosition(0)
+            video.play()
+        }
+    }
+
+    private fun playAt(index: Int) {
+        video.seekToDefaultPosition(index)
+        video.prepare()
+        video.play()
+    }
+
+    private fun seekBy(ms: Long) {
+        if (clips.isEmpty()) return
+        val end = video.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+        video.seekTo((video.currentPosition + ms).coerceIn(0L, end))
+    }
+
+    private fun setVolume(value: Float, announce: Boolean) {
+        volume = Math.round(value.coerceIn(0f, 1f) * VOLUME_STEPS).toFloat() / VOLUME_STEPS
+        video.volume = volume
+        prefs.edit().putFloat("volume", volume).apply()
+        val pct = "${Math.round(volume * 100)}%"
+        volumeLabel.text = pct
+        val step = Math.round(volume * VOLUME_STEPS)
+        if (volumeBar.progress != step) volumeBar.progress = step
+        if (announce) {
+            volumeToast.text = "Volume $pct"
+            volumeToast.visibility = View.VISIBLE
+            main.removeCallbacks(hideToast)
+            main.postDelayed(hideToast, 1500)
+        }
+    }
+    private val hideToast = Runnable { volumeToast.visibility = View.GONE }
+
+    private fun setPlaylistVisible(show: Boolean) {
+        showPlaylist = show
+        prefs.edit().putBoolean("playlist", show).apply()
+        playlistScroll.visibility = if (show && !fullscreen) View.VISIBLE else View.GONE
+        playlistButton.contentDescription = if (show) "Hide playlist" else "Show playlist"
+        playlistButton.imageTintList = ColorStateList.valueOf(if (show) ACCENT else Color.WHITE)
+    }
+
+    private fun setFullscreen(on: Boolean) {
+        fullscreen = on
+        val chrome = if (on) View.GONE else View.VISIBLE
+        topBar.visibility = chrome
+        seekRow.visibility = chrome
+        transport.visibility = chrome
+        playlistScroll.visibility = if (!on && showPlaylist) View.VISIBLE else View.GONE
+        root.setBackgroundColor(if (on) Color.BLACK else PANEL)
+        // Full screen: the video is the only focus target, so a knob press (or tap) exits.
+        videoFrame.focusable = if (on) View.FOCUSABLE else View.NOT_FOCUSABLE
+        videoFrame.contentDescription = if (on) "Video, full screen. Press to exit." else "Video. Tap for full screen."
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        if (on) {
+            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(WindowInsetsCompat.Type.systemBars())
+            videoFrame.requestFocus()
+        } else {
+            bars.show(WindowInsetsCompat.Type.systemBars())
+            playButton.requestFocus()
+        }
+        backCallback.isEnabled = on
+        applyInsets()
+    }
+
+    private val backCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = setFullscreen(false)
+    }
+
+    private fun applyInsets() {
+        val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        if (fullscreen) root.setPadding(0, 0, 0, 0) else root.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+    }
+
+    /** Hardware keys: media keys anywhere; in full screen, D-pad / nudge changes volume. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> { togglePlay(); return true }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> { if (!video.isPlaying) togglePlay(); return true }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> { video.pause(); return true }
+                KeyEvent.KEYCODE_MEDIA_NEXT -> { if (video.hasNextMediaItem()) video.seekToNextMediaItem(); return true }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { video.seekToPrevious(); return true }
+            }
+            if (fullscreen) when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_RIGHT ->
+                    { setVolume(volume + 1f / VOLUME_STEPS, true); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT ->
+                    { setVolume(volume - 1f / VOLUME_STEPS, true); return true }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    // ---------- UI construction ----------
+
+    /** Focus ring for rotary/knob users plus a ripple for touch. */
+    private fun knobBackground(round: Boolean = false): RippleDrawable {
+        val radius = if (round) dp(32).toFloat() else dp(12).toFloat()
+        val ring = GradientDrawable().apply {
+            cornerRadius = radius; setColor(Color.argb(40, 83, 230, 199)); setStroke(dp(3), ACCENT)
+        }
+        val states = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), ring)
+            addState(intArrayOf(), GradientDrawable().apply { cornerRadius = radius; setColor(Color.TRANSPARENT) })
+        }
+        val mask = GradientDrawable().apply { cornerRadius = radius; setColor(Color.WHITE) }
+        return RippleDrawable(ColorStateList.valueOf(Color.argb(70, 83, 230, 199)), states, mask)
+    }
+
+    private fun iconButton(icon: Int, label: String, size: Int = 52, onClick: () -> Unit) = ImageButton(this).apply {
+        setImageResource(icon)
+        contentDescription = label
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        val pad = dp(if (size > 52) 12 else 12)
+        setPadding(pad, pad, pad, pad)
+        background = knobBackground(round = true)
+        isFocusable = true
+        setOnClickListener { onClick() }
+        layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply { marginStart = dp(2); marginEnd = dp(2) }
+    }
+
+    private fun textButton(label: String, filled: Boolean = false, onClick: () -> Unit) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        setTextColor(if (filled) PANEL else ACCENT)
+        textSize = 16f
+        minHeight = dp(52)
+        setPadding(dp(18), 0, dp(18), 0)
+        background = if (filled) RippleDrawable(ColorStateList.valueOf(Color.argb(90, 255, 255, 255)),
+            StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
+                    cornerRadius = dp(26).toFloat(); setColor(ACCENT); setStroke(dp(3), Color.WHITE) })
+                addState(intArrayOf(), GradientDrawable().apply { cornerRadius = dp(26).toFloat(); setColor(ACCENT) })
+            }, null) else knobBackground()
+        stateListAnimator = null
+        setOnClickListener { onClick() }
+        layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, dp(52)).apply { marginStart = dp(6) }
+    }
+
+    private fun label(text: String, size: Float = 14f, color: Int = Color.WHITE) = TextView(this).apply {
+        this.text = text; textSize = size; setTextColor(color)
+    }
+
+    private fun knobSeekBar(max: Int, label: String) = SeekBar(this).apply {
+        this.max = max
+        keyProgressIncrement = 1
+        contentDescription = label
+        isFocusable = true
+        background = knobBackground()
+        thumbTintList = ColorStateList.valueOf(ACCENT)
+        progressTintList = ColorStateList.valueOf(ACCENT)
+        progressBackgroundTintList = ColorStateList.valueOf(Color.argb(110, 255, 255, 255))
+        minimumHeight = dp(52)
+        setPadding(dp(14), dp(14), dp(14), dp(14))
+    }
+
+    private fun buildUi() {
+        val wide = resources.configuration.screenWidthDp > resources.configuration.screenHeightDp
+
+        topBar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(6), dp(10), dp(6))
+            addView(label("RidePlayer", 22f), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            playlistButton = iconButton(R.drawable.ic_playlist, "Hide playlist") { setPlaylistVisible(!showPlaylist) }
+            addView(playlistButton)
+            if (packageManager.hasSystemFeature("android.hardware.type.automotive")) {
+                addView(textButton("Scan Movies") { importMovies() })
+            }
+            addView(textButton("Add files", filled = true) {
+                runCatching { picker.launch(arrayOf("*/*")) }.onFailure { notice("No document picker installed on this device") }
+            })
+        }
+
+        val playerView = PlayerView(this).apply {
+            player = video
+            useController = false
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            setShutterBackgroundColor(Color.BLACK)
+            setBackgroundColor(Color.BLACK)
+            isFocusable = false
+        }
+        volumeToast = label("", 18f).apply {
+            visibility = View.GONE
+            setPadding(dp(20), dp(10), dp(20), dp(10))
+            background = GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(Color.argb(200, 0, 0, 0)) }
+        }
+        empty = label("Add MP4, MKV or MPEG files to start.", 16f)
+        videoFrame = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(playerView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(empty, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+            addView(volumeToast, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+                .apply { topMargin = dp(20) })
+            setOnClickListener { setFullscreen(!fullscreen) }
+            focusable = View.NOT_FOCUSABLE
+        }
+
+        elapsed = label("0:00")
+        total = label("0:00")
+        seek = knobSeekBar(1000, "Seek").apply {
+            keyProgressIncrement = 10
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                    val d = video.duration
+                    if (fromUser && d > 0) video.seekTo(d * progress / 1000)
+                }
+                override fun onStartTrackingTouch(bar: SeekBar) {}
+                override fun onStopTrackingTouch(bar: SeekBar) {}
+            })
+        }
+        seekRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), 0, dp(14), 0)
+            addView(elapsed)
+            addView(seek, LinearLayout.LayoutParams(0, dp(52), 1f))
+            addView(total)
+        }
+
+        volumeBar = knobSeekBar(VOLUME_STEPS, "Volume").apply {
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                    if (fromUser) setVolume(progress.toFloat() / VOLUME_STEPS, true)
+                }
+                override fun onStartTrackingTouch(bar: SeekBar) {}
+                override fun onStopTrackingTouch(bar: SeekBar) {}
+            })
+        }
+        volumeLabel = label("100%").apply { minWidth = dp(44) }
+        playButton = iconButton(R.drawable.ic_play, "Play", size = 64) { togglePlay() }
+        transport = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(2), dp(8), dp(6))
+            addView(iconButton(R.drawable.ic_previous, "Previous") { video.seekToPrevious() })
+            addView(iconButton(R.drawable.ic_back10, "Back 10 seconds") { seekBy(-SEEK_STEP_MS) })
+            addView(playButton)
+            addView(iconButton(R.drawable.ic_fwd10, "Forward 10 seconds") { seekBy(SEEK_STEP_MS) })
+            addView(iconButton(R.drawable.ic_next, "Next") { if (video.hasNextMediaItem()) video.seekToNextMediaItem() })
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(6), 1))
+            addView(iconButton(R.drawable.ic_voldown, "Volume down") { setVolume(volume - 1f / VOLUME_STEPS, true) })
+            addView(volumeBar, LinearLayout.LayoutParams(0, dp(52), 1f))
+            addView(iconButton(R.drawable.ic_volup, "Volume up") { setVolume(volume + 1f / VOLUME_STEPS, true) })
+            addView(volumeLabel)
+            addView(iconButton(R.drawable.ic_fullscreen, "Full screen") { setFullscreen(true) })
+        }
+
+        val playerColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(videoFrame, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(seekRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(transport, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+
+        playlistRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), dp(12)) }
+        playlistScroll = ScrollView(this).apply { addView(playlistRows); isFocusable = false }
+
+        val body = LinearLayout(this).apply {
+            orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            if (wide) {
+                addView(playerColumn, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+                addView(playlistScroll, LinearLayout.LayoutParams(dp(300), MATCH_PARENT))
+            } else {
+                addView(playerColumn, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1.4f))
+                addView(playlistScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            }
+        }
+
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(PANEL)
+            addView(topBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(body, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, i -> insets = i; applyInsets(); WindowInsetsCompat.CONSUMED }
+        setContentView(root)
+    }
+
+    private fun renderPlaylist() {
+        playlistRows.removeAllViews()
+        playlistRows.addView(label("PLAYLIST   /   ${clips.size}", 15f, ACCENT).apply { setPadding(dp(8), dp(14), 0, dp(8)) })
+        empty.visibility = if (clips.isEmpty()) View.VISIBLE else View.GONE
+        val now = if (clips.isEmpty()) -1 else video.currentMediaItemIndex
+        clips.forEachIndexed { index, clip ->
+            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            row.addView(TextView(this).apply {
+                text = "${index + 1}    ${clip.title}"
+                textSize = 16f
+                setTextColor(if (index == now) ACCENT else Color.WHITE)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                minHeight = dp(56)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), 0, dp(10), 0)
+                background = knobBackground()
+                isFocusable = true
+                isClickable = true
+                contentDescription = "Play ${clip.title}"
+                setOnClickListener { playAt(index) }
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            row.addView(textButton("Remove") {
+                val i = clips.indexOf(clip)
+                if (i >= 0) video.removeMediaItem(i)
+                clips = clips - clip
+                save(clips)
+                runCatching { contentResolver.releasePersistableUriPermission(clip.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                renderPlaylist()
+            })
+            playlistRows.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+    }
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            val d = video.duration.coerceAtLeast(0L)
+            val p = video.currentPosition.coerceAtLeast(0L)
+            elapsed.text = clock(p)
+            total.text = clock(d)
+            if (!seek.isPressed) seek.progress = if (d > 0) (p * 1000 / d).toInt() else 0
+            main.postDelayed(this, 500)
+        }
     }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        onBackPressedDispatcher.addCallback(this, backCallback)
         clips = queue()
+        buildUi()
+        setVolume(prefs.getFloat("volume", 1f), announce = false)
+        setPlaylistVisible(state?.getBoolean("playlist") ?: prefs.getBoolean("playlist", true))
         video.addListener(object : Player.Listener {
-            override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
-                current = if (item == null) -1 else video.currentMediaItemIndex
+            override fun onMediaItemTransition(item: MediaItem?, reason: Int) = renderPlaylist()
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playButton.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+                playButton.contentDescription = if (isPlaying) "Pause" else "Play"
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (playWhenReady && lifecycle.currentState != androidx.lifecycle.Lifecycle.State.RESUMED) video.pause()
@@ -79,72 +453,37 @@ class MainActivity : ComponentActivity() {
             video.seekTo(state.getInt("index").coerceIn(clips.indices), state.getLong("position"))
             video.prepare()
         }
-        setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF53E6C7), surface = Color(0xFF10192C))) {
-                Surface(Modifier.fillMaxSize()) {
-                    Column(Modifier.safeDrawingPadding()) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text("RidePlayer", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                            TextButton(onClick = { expanded = !expanded }) {
-                                Text(if (expanded) "Playlist" else "Expand")
-                            }
-                            if (packageManager.hasSystemFeature("android.hardware.type.automotive")) {
-                                TextButton(onClick = { importMovies() }) { Text("Scan Movies") }
-                            }
-                            Button(onClick = {
-                                runCatching { picker.launch(arrayOf("*/*")) }
-                                    .onFailure { notice("No document picker installed on this device") }
-                            }) { Text("Add files") }
-                        }
-                        AndroidView(factory = { PlayerView(it).apply { player = video } },
-                            modifier = Modifier.fillMaxWidth().weight(1f))
-                        if (!expanded) {
-                            LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                item {
-                                    Text("PLAYLIST   /   " + clips.size, color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(vertical = 10.dp))
-                                    if (clips.isEmpty()) Text("Add MP4, MKV or MPEG files to start.")
-                                }
-                                itemsIndexed(clips, key = { _, clip -> clip.id }) { index, clip ->
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("${index + 1}    ${clip.title}", Modifier.weight(1f).clickable {
-                                            video.seekToDefaultPosition(index)
-                                            video.prepare()
-                                            video.play()
-                                        }.padding(vertical = 16.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            color = if (current == index) MaterialTheme.colorScheme.primary else Color.White)
-                                        TextButton(onClick = {
-                                            video.removeMediaItem(index)
-                                            clips = clips - clip
-                                            save(clips)
-                                            runCatching { contentResolver.releasePersistableUriPermission(
-                                                clip.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                                        }) { Text("Remove") }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        renderPlaylist()
+        setFullscreen(state?.getBoolean("fullscreen") == true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        main.post(ticker)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("index", video.currentMediaItemIndex)
         outState.putLong("position", video.currentPosition)
+        outState.putBoolean("fullscreen", fullscreen)
+        outState.putBoolean("playlist", showPlaylist)
         super.onSaveInstanceState(outState)
     }
 
     override fun onPause() {
+        main.removeCallbacks(ticker)
         video.pause()
         super.onPause()
     }
 
     override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
         video.release()
         super.onDestroy()
     }
 }
 
+private fun clock(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}

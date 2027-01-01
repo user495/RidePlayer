@@ -5,3 +5,4 @@ local.properties
 *.log
 *.iml
 .kotlin/
+.scratch/

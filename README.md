@@ -12,6 +12,17 @@ Use JDK 17 and set ANDROID_HOME to an SDK with platform 35 and build tools 35.0.
 2. On a phone with Android Auto, enable Android Auto developer mode and Unknown sources for the sideloaded media test. Start head unit server in developer settings.
 3. Run `adb -s SERIAL forward tcp:5277 tcp:5277` then launch desktop-head-unit.exe from SDK extras/google/auto. Open RidePlayer in the launcher, select a title and verify audio, pause and next. No video surface is exposed to Auto. The separate audio player loads a snapshot when a title is selected. Reselect after edits. Phone foreground playback pauses when the activity pauses.
 
+## Player controls (0.2)
+
+Everything works by touch and by a rotary controller (Commander knob). The rotary service on Android Automotive moves focus through standard Views, so the player screen uses Views, not Compose. The selected control gets a thick teal ring.
+
+- **Playlist toggle** (list icon, top bar) hides or shows the playlist. The video takes the freed space. The choice is remembered.
+- **Full screen** (corner icon, or tap the video) hides every bar and control and shows only the video. Exit with a tap, a knob press or Back. In full screen, nudge/D-pad up/right raises the volume, down/left lowers it, and a short "Volume N%" pill appears.
+- **Volume**: slider plus − and + buttons (5% steps, saved). Turning the knob moves between controls, as on other car screens, so the −/+ buttons are how knob users change volume. Nudge left/right also moves a focused slider. This is the app's own playback volume, on top of the car's system volume.
+- Transport: previous, back 10 s, play/pause, forward 10 s, next, and a seek bar. Steering-wheel media keys (play/pause/next/previous) also work.
+
+Emulator knob test (VS_Automotive_API35): `adb -s SERIAL shell cmd car_service inject-rotary -c true` (turn clockwise; `-c false` turns counter-clockwise) and `adb -s SERIAL shell cmd car_service inject-key 23` (press).
+
 ## Android Automotive OS
 
 1. Start an Automotive AVD in Park and install the automotive APK. Use Add files with local documents if available. Phone files do not transfer automatically.
