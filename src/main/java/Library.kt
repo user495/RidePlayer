@@ -20,8 +20,9 @@ class Library : MediaLibraryService(), MediaLibrarySession.Callback,
         getSharedPreferences("ride", 0).registerOnSharedPreferenceChangeListener(this)
     }
 
-    override fun onGetSession(controllerInfo: ControllerInfo) =
-        session.takeIf { controllerInfo.isTrusted || controllerInfo.packageName == packageName }
+    // Accept every controller so Android Auto (which is not always a "trusted" system app,
+    // e.g. when installed from Play on older phones) can always browse and control playback.
+    override fun onGetSession(controllerInfo: ControllerInfo): MediaLibrarySession = session
 
     override fun onSharedPreferenceChanged(prefs: SharedPreferences, key: String?) {
         session.notifyChildrenChanged("root", queue().size, null)
