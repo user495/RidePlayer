@@ -15,9 +15,14 @@ Use JDK 17 and set ANDROID_HOME to an SDK with platform 35 and build tools 35.0.
 ## Android Automotive OS
 
 1. Start an Automotive AVD in Park and install the automotive APK. Use Add files with local documents if available. Phone files do not transfer automatically.
-2. For images without a picker, tap Scan Movies once to create the folder. Run the following with the emulator serial and a local test file, then tap Scan Movies again.
+2. The VS_Automotive_API35 image has a Files picker. AAOS runs the driver as user 10, so `adb push` to /sdcard lands in user 0 and the app never sees it. Insert the file into user 10's MediaStore instead (Git Bash: `export MSYS_NO_PATHCONV=1`), then use Add files > Videos:
 
-    adb -s SERIAL push sample.mp4 /sdcard/Android/data/com.vibinstudios.rideplayer/files/Movies/
+    adb -s SERIAL push sample.mp4 /data/local/tmp/sample.mp4
+    adb -s SERIAL shell content insert --user 10 --uri content://media/external/video/media --bind _display_name:s:sample.mp4 --bind relative_path:s:Movies/ --bind mime_type:s:video/mp4
+    adb -s SERIAL shell content query --user 10 --uri content://media/external/video/media --projection _id
+    adb -s SERIAL shell "content write --user 10 --uri content://media/external/video/media/ID < /data/local/tmp/sample.mp4"
+
+   Scan Movies only works on non-multi-user images or on real hardware, where files can be placed in the app Movies folder.
 
 3. Play and expand the video. In emulator extended controls simulate driving with gear Drive, parking brake off and speed above zero. Verify the OS blocks the activity and sound and video stop. Return to Park and verify playback requires manual resumption. Test missing and unsupported files too.
 
