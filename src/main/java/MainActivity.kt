@@ -416,11 +416,27 @@ class MainActivity : ComponentActivity() {
         setContentView(root)
     }
 
+    private var highlightedIndex = -1
+
+    private fun updateHighlight() {
+        val next = video.currentMediaItemIndex
+        if (next == highlightedIndex) return
+        fun tint(index: Int, color: Int) {
+            // Child zero is the playlist header.
+            val row = playlistRows.getChildAt(index + 1) as? LinearLayout
+            (row?.getChildAt(0) as? TextView)?.setTextColor(color)
+        }
+        tint(highlightedIndex, Color.WHITE)
+        tint(next, ACCENT)
+        highlightedIndex = next
+    }
+
     private fun renderPlaylist() {
         playlistRows.removeAllViews()
         playlistRows.addView(label("PLAYLIST   /   ${clips.size}", 15f, ACCENT).apply { setPadding(dp(8), dp(14), 0, dp(8)) })
         empty.visibility = if (clips.isEmpty()) View.VISIBLE else View.GONE
         val now = if (clips.isEmpty()) -1 else video.currentMediaItemIndex
+        highlightedIndex = now
         clips.forEachIndexed { index, clip ->
             val row = LinearLayout(this).apply { setPadding(0, dp(4), 0, dp(4)); gravity = Gravity.CENTER_VERTICAL }
             row.addView(TextView(this).apply {
@@ -450,14 +466,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var elapsedSecond = -1L
+    private var durationSecond = -1L
     private val ticker = object : Runnable {
         override fun run() {
             val d = video.duration.coerceAtLeast(0L)
             val p = video.currentPosition.coerceAtLeast(0L)
-            elapsed.text = clock(p)
-            total.text = clock(d)
+            if (p / 1000 != elapsedSecond) {
+                elapsedSecond = p / 1000
+                elapsed.text = clock(p)
+            }
+            if (d / 1000 != durationSecond) {
+                durationSecond = d / 1000
+                total.text = clock(d)
+            }
             if (!seek.isPressed) seek.progress = if (d > 0) (p * 1000 / d).toInt() else 0
-            main.postDelayed(this, 500)
+            if (video.isPlaying) main.postDelayed(this, 500)
         }
     }
 
@@ -470,7 +494,13 @@ class MainActivity : ComponentActivity() {
         setVolume(prefs.getFloat("volume", 1f), announce = false)
         setPlaylistVisible(state?.getBoolean("playlist") ?: prefs.getBoolean("playlist", true))
         video.addListener(object : Player.Listener {
-            override fun onMediaItemTransition(item: MediaItem?, reason: Int) = renderPlaylist()
+            override fun onMediaItemTransition(item: MediaItem?, reason: Int) = updateHighlight()
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) {
+                    main.removeCallbacks(ticker)
+                    main.post(ticker)
+                }
+            }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playButton.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
                 playButton.contentDescription = if (isPlaying) "Pause" else "Play"

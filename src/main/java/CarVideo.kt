@@ -75,6 +75,7 @@ class VideoScreen(car: CarContext) : Screen(car), SurfaceCallback, DefaultLifecy
     // speed state
     private var carSpeed: Float? = null
     private var gpsSpeed: Float? = null
+    private var carAt = 0L
     private var gpsAt = 0L
     private var stoppedSince = 0L
     private var showVideo = false
@@ -82,12 +83,13 @@ class VideoScreen(car: CarContext) : Screen(car), SurfaceCallback, DefaultLifecy
 
     private val speedListener = OnCarDataAvailableListener<Speed> { s ->
         val v = s.rawSpeedMetersPerSecond
+        carAt = SystemClock.elapsedRealtime()
         carSpeed = if (v.status == CarValue.STATUS_SUCCESS) v.value else null
         evaluate()
     }
     private val gpsListener = LocationListener { loc: Location ->
-        gpsSpeed = if (loc.hasSpeed()) loc.speed else 0f
-        gpsAt = SystemClock.elapsedRealtime()
+        gpsSpeed = if (loc.hasSpeed()) loc.speed else null
+        gpsAt = loc.elapsedRealtimeNanos / 1_000_000L
         evaluate()
     }
     private val tick = object : Runnable {
@@ -153,7 +155,7 @@ class VideoScreen(car: CarContext) : Screen(car), SurfaceCallback, DefaultLifecy
 
     /** null = can't tell, true = moving, false = stopped. Car speed wins over phone GPS. */
     private fun moving(): Boolean? {
-        carSpeed?.let { return it > MOVING_MPS }
+        carSpeed?.takeIf { it.isFinite() && SystemClock.elapsedRealtime() - carAt < GPS_STALE_MS }?.let { return kotlin.math.abs(it) > MOVING_MPS }
         val gps = gpsSpeed
         if (gps != null && SystemClock.elapsedRealtime() - gpsAt < GPS_STALE_MS) return gps > MOVING_MPS
         return null
